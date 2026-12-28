@@ -41,7 +41,10 @@
 #define BUTTON_MINIMIZE 1
 #define BUTTON_RESTORE 2
 #define BUTTON_CLOSE 3
-#define BTN_MAX 4
+/* dualmon: view buttons, BUTTON_VIEW_BASE + DUALMON_VIEW_* */
+#define BUTTON_VIEW_BASE 10
+#define BTN_VIEW_FIRST 4
+#define BTN_MAX 7
 
 /* bmp size */
 #define BACKGROUND_W 576
@@ -60,6 +63,11 @@
 #define RESTORE_X (CLOSE_X - (BUTTON_WIDTH + BUTTON_SPACING))
 #define MINIMIZE_X (RESTORE_X - (BUTTON_WIDTH + BUTTON_SPACING))
 #define TEXT_X (BACKGROUND_H + ((BUTTON_WIDTH + BUTTON_SPACING) * 3) + 5)
+#define VIEW_X (LOCK_X + BUTTON_WIDTH + 6)
+#define VIEW_SPACING 2
+#define VIEW_WIDTH 30
+#define VIEW_WIDTH_BOTH 44
+#define VIEW_TEXT_X (VIEW_X + (2 * VIEW_WIDTH) + VIEW_WIDTH_BOTH + (2 * VIEW_SPACING) + 6)
 #define MIN_FLOATBAR_WIDTH ((TEXT_X * 2) + MIN_LABEL_WIDTH)
 
 #define DRAG_NONE 0
@@ -261,6 +269,12 @@ static int button_hit(Button* const button)
 			SendMessage(floatbar->parent, WM_DESTROY, 0, 0);
 			break;
 
+		case BUTTON_VIEW_BASE + DUALMON_VIEW_LEFT:
+		case BUTTON_VIEW_BASE + DUALMON_VIEW_RIGHT:
+		case BUTTON_VIEW_BASE + DUALMON_VIEW_BOTH:
+			wf_dualmon_set_view(floatbar->wfc, button->type - BUTTON_VIEW_BASE);
+			break;
+
 		default:
 			return 0;
 	}
@@ -268,9 +282,37 @@ static int button_hit(Button* const button)
 	return 0;
 }
 
+/* dualmon: text button, filled white when it is the current view */
+static void button_paint_view(const Button* const button, const HDC hdc)
+{
+	static const WCHAR* labels[] = { L"", L"\u5de6", L"\u53f3", L"\u4e26\u6392" };
+	const int view = button->type - BUTTON_VIEW_BASE;
+	const BOOL current = (button->floatbar->wfc->dualmon_view == view);
+	const COLORREF fill = current          ? RGB(255, 255, 255)
+	                      : button->active ? RGB(120, 160, 210)
+	                                       : RGB(40, 85, 145);
+	RECT rc = { button->x, button->y + 1, button->x + button->w, button->y + button->h - 1 };
+	HBRUSH brush = CreateSolidBrush(fill);
+	HPEN pen = CreatePen(PS_SOLID, 1, RGB(170, 195, 225));
+	HGDIOBJ oldBrush = SelectObject(hdc, brush);
+	HGDIOBJ oldPen = SelectObject(hdc, pen);
+	const COLORREF oldColor = SetTextColor(hdc, current ? RGB(6, 55, 120) : RGB(255, 255, 255));
+
+	RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 6, 6);
+	DrawTextW(hdc, labels[view], -1, &rc, DT_CENTER | DT_VCENTER | DT_NOPREFIX | DT_SINGLELINE);
+
+	SetTextColor(hdc, oldColor);
+	SelectObject(hdc, oldPen);
+	SelectObject(hdc, oldBrush);
+	DeleteObject(pen);
+	DeleteObject(brush);
+}
+
 static int button_paint(const Button* const button, const HDC hdc)
 {
-	if (button != nullptr)
+	if ((button != nullptr) && (button->type > BUTTON_VIEW_BASE))
+		button_paint_view(button, hdc);
+	else if (button != nullptr)
 	{
 		wfFloatBar* floatbar = button->floatbar;
 		BLENDFUNCTION bf;
@@ -306,6 +348,23 @@ static Button* floatbar_create_button(wfFloatBar* const floatbar, const int type
 	                                 0, LR_DEFAULTCOLOR);
 	button->bmp_act = (HBITMAP)LoadImage(floatbar->root_window, MAKEINTRESOURCE(resid_act),
 	                                     IMAGE_BITMAP, 0, 0, LR_DEFAULTCOLOR);
+	return button;
+}
+
+static Button* floatbar_create_view_button(wfFloatBar* const floatbar, const int view, const int x,
+                                           const int w)
+{
+	Button* button = (Button*)calloc(1, sizeof(Button));
+
+	if (!button)
+		return nullptr;
+
+	button->floatbar = floatbar;
+	button->type = BUTTON_VIEW_BASE + view;
+	button->x = x;
+	button->y = BUTTON_Y;
+	button->w = w;
+	button->h = BUTTON_HEIGHT;
 	return button;
 }
 
@@ -391,7 +450,8 @@ static BOOL floatbar_update_layout(wfFloatBar* floatbar)
 	if (minimize && restore)
 		minimize->x = restore->x - (BUTTON_WIDTH + BUTTON_SPACING);
 
-	SetRect(&floatbar->textRect, TEXT_X, 0, floatbar->width - TEXT_X, floatbar->height);
+	SetRect(&floatbar->textRect, floatbar->wfc->dualmon ? VIEW_TEXT_X : TEXT_X, 0,
+	        floatbar->width - TEXT_X, floatbar->height);
 	return TRUE;
 }
 
@@ -400,7 +460,18 @@ static BOOL floatbar_update_region(wfFloatBar* floatbar)
 	if (!floatbar || !floatbar->hwnd)
 		return FALSE;
 
-	HRGN hRgn = CreateRectRgn(0, 0, floatbar->width, floatbar->height);
+	HRGN hRgn = nullptr;
+	if (floatbar->wfc->dualmon)
+	{
+		/* the parent does not paint below its children: leave the cut corners to it */
+		const POINT pt[4] = { { 0, 0 },
+			                  { floatbar->width, 0 },
+			                  { floatbar->width - BACKGROUND_H, BACKGROUND_H },
+			                  { BACKGROUND_H, BACKGROUND_H } };
+		hRgn = CreatePolygonRgn(pt, 4, ALTERNATE);
+	}
+	else
+		hRgn = CreateRectRgn(0, 0, floatbar->width, floatbar->height);
 	if (!hRgn)
 		return FALSE;
 
@@ -949,6 +1020,18 @@ wfFloatBar* wf_floatbar_new(wfContext* wfc, HINSTANCE window, DWORD flags)
 	    floatbar_create_lock_button(floatbar, IDB_UNLOCK, IDB_UNLOCK_ACT, IDB_LOCK, IDB_LOCK_ACT,
 	                                LOCK_X, BUTTON_Y, BUTTON_HEIGHT, BUTTON_WIDTH);
 
+	if (wfc->dualmon)
+	{
+		int x = VIEW_X;
+		for (int view = DUALMON_VIEW_LEFT; view <= DUALMON_VIEW_BOTH; view++)
+		{
+			const int w = (view == DUALMON_VIEW_BOTH) ? VIEW_WIDTH_BOTH : VIEW_WIDTH;
+			floatbar->buttons[BTN_VIEW_FIRST + view - DUALMON_VIEW_LEFT] =
+			    floatbar_create_view_button(floatbar, view, x, w);
+			x += w + VIEW_SPACING;
+		}
+	}
+
 	if (!floatbar_window_create(floatbar))
 		goto fail;
 
@@ -991,6 +1074,12 @@ BOOL wf_floatbar_toggle_fullscreen(wfFloatBar* floatbar, BOOL fullscreen)
 	}
 
 	return TRUE;
+}
+
+void wf_floatbar_refresh(wfFloatBar* floatbar)
+{
+	if (floatbar && floatbar->hwnd)
+		InvalidateRect(floatbar->hwnd, nullptr, FALSE);
 }
 
 BOOL wf_floatbar_reset_position(wfFloatBar* floatbar)

@@ -30,5 +30,6 @@ void wf_floatbar_free(wfFloatBar* floatbar);
 
 BOOL wf_floatbar_toggle_fullscreen(wfFloatBar* floatbar, BOOL fullscreen);
 BOOL wf_floatbar_reset_position(wfFloatBar* floatbar);
+void wf_floatbar_refresh(wfFloatBar* floatbar);
 
 #endif /* FREERDP_CLIENT_WIN_FLOATBAR_H */

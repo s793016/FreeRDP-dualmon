@@ -27,6 +27,10 @@ wfreerdp.exe /v:HOST /u:USER /dualmon:2560x1440
 | Ctrl+Alt+3 | both side by side |
 | Ctrl+Alt+Enter | full screen on the current local monitor |
 
+In full screen a connection bar appears at the top, with buttons for the left, right and
+side-by-side views. It is pinned at first; unpin it to make it slide away. `/floatbar:...`
+changes these defaults.
+
 The same choices are in the window's system menu. The picture is scaled to fit the window.
 
 ## Limits

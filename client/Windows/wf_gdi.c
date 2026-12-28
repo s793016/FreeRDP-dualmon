@@ -349,7 +349,8 @@ void wf_resize_window(wfContext* wfc)
 		/* only the local monitor the window is on */
 		MONITORINFO mi = { .cbSize = sizeof(mi) };
 		GetMonitorInfo(MonitorFromWindow(wfc->hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-		SetWindowLongPtr(wfc->hwnd, GWL_STYLE, WS_POPUP);
+		/* WS_CLIPCHILDREN: screen updates must not paint over the connection bar */
+		SetWindowLongPtr(wfc->hwnd, GWL_STYLE, WS_POPUP | WS_CLIPCHILDREN);
 		SetWindowPos(wfc->hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
 		             mi.rcMonitor.right - mi.rcMonitor.left,
 		             mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED);
@@ -470,6 +471,8 @@ void wf_toggle_fullscreen(wfContext* wfc)
 	wf_floatbar_toggle_fullscreen(wfc->floatbar, wfc->fullscreen);
 	SetParent(wfc->hwnd, wfc->fullscreen ? nullptr : wfc->hWndParent);
 	wf_resize_window(wfc);
+	if (wfc->dualmon)
+		wf_floatbar_reset_position(wfc->floatbar);
 	ShowWindow(wfc->hwnd, SW_SHOW);
 	SetForegroundWindow(wfc->hwnd);
 

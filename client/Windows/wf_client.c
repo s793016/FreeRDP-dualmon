@@ -213,6 +213,11 @@ BOOL wf_dualmon_enable(wfContext* wfc, int width, int height)
 	    !freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, (UINT32)height))
 		return FALSE;
 
+	/* connection bar as in mstsc: pinned, full screen only; /floatbar:... still overrides it */
+	if ((freerdp_settings_get_uint32(settings, FreeRDP_Floatbar) == 0) &&
+	    !freerdp_settings_set_uint32(settings, FreeRDP_Floatbar, 0x0017))
+		return FALSE;
+
 	wfc->dualmon = TRUE;
 	wfc->dualmon_w = width;
 	wfc->dualmon_h = height;
@@ -290,6 +295,7 @@ void wf_dualmon_set_view(wfContext* wfc, int view)
 		                   SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_BOTH,
 		                   SYSCOMMAND_ID_DUALMON_BASE + view, MF_BYCOMMAND);
 	InvalidateRect(wfc->hwnd, nullptr, FALSE);
+	wf_floatbar_refresh(wfc->floatbar);
 	WLog_INFO(TAG, "dualmon: view %d", view);
 }
 
@@ -650,6 +656,8 @@ static BOOL wf_post_connect(freerdp* instance)
 
 	wfc->floatbar = wf_floatbar_new(wfc, wfc->hInstance,
 	                                freerdp_settings_get_uint32(settings, FreeRDP_Floatbar));
+	if (wfc->dualmon)
+		wf_floatbar_reset_position(wfc->floatbar);
 
 	wf_event_focus_in(wfc);
 

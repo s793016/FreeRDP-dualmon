@@ -460,6 +460,13 @@ LRESULT CALLBACK wf_event_proc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam
 				{
 					int x = (int)(short)LOWORD(lParam);
 					int y = (int)(short)HIWORD(lParam);
+					RECT wr = WINPR_C_ARRAY_INIT;
+					/* keep the outer position, or the window drifts on every full screen toggle */
+					if (wfc->dualmon && GetWindowRect(hWnd, &wr))
+					{
+						x = wr.left;
+						y = wr.top;
+					}
 					wfc->client_x = x;
 					wfc->client_y = y;
 				}

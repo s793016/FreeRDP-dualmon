@@ -187,6 +187,31 @@ LRESULT CALLBACK wf_ll_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam)
 					}
 				}
 
+				/* dualmon: Ctrl+Alt+End is Ctrl+Alt+Del on the server, as in mstsc */
+				if (wfc->dualmon && (p->vkCode == VK_END))
+				{
+					static BOOL end_swallowed = FALSE;
+					if (p->flags & LLKHF_UP)
+					{
+						if (end_swallowed)
+						{
+							end_swallowed = FALSE;
+							return 1;
+						}
+					}
+					else if (end_swallowed)
+						return 1; /* auto repeat */
+					else if (alt_ctrl_down())
+					{
+						end_swallowed = TRUE;
+						freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE,
+						                                     RDP_SCANCODE_DELETE);
+						freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE,
+						                                     RDP_SCANCODE_DELETE);
+						return 1;
+					}
+				}
+
 				if (wfc->fullscreen_toggle && (p->vkCode == VK_RETURN || p->vkCode == VK_CANCEL))
 				{
 					if (alt_ctrl_down())

@@ -26,12 +26,17 @@ wfreerdp.exe /v:HOST /u:USER /dualmon:2560x1440
 | Ctrl+Alt+2 | right monitor |
 | Ctrl+Alt+3 | both side by side |
 | Ctrl+Alt+Enter | full screen on the current local monitor |
+| Ctrl+Alt+End | Ctrl+Alt+Del on the remote computer |
 
 In full screen a connection bar appears at the top, with buttons for the left, right and
-side-by-side views. It is pinned at first; unpin it to make it slide away. `/floatbar:...`
+side-by-side views and for Ctrl+Alt+Del. It is pinned at first; unpin it to make it slide away. `/floatbar:...`
 changes these defaults.
 
 The same choices are in the window's system menu. The picture is scaled to fit the window.
+
+The password prompt has a box to remember the password. It is stored in the Windows
+Credential Manager as `TERMSRV/HOST` after a successful connection, and removed if the server
+refuses it later. It is a generic credential, so other programs run by the same user can read it.
 
 ## Limits
 

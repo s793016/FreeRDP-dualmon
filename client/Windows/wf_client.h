@@ -152,6 +152,9 @@ extern "C"
 		int dualmon_h;
 		int dualmon_view; /* DUALMON_VIEW_* */
 
+		BOOL credentials_stored; /* the password came from the Windows credential store */
+		BOOL credentials_save;   /* store it once the connection is up */
+
 		UINT64 lastSentDate;
 		BOOL wasMaximized;
 	};

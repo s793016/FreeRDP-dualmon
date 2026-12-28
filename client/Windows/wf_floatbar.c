@@ -43,8 +43,11 @@
 #define BUTTON_CLOSE 3
 /* dualmon: view buttons, BUTTON_VIEW_BASE + DUALMON_VIEW_* */
 #define BUTTON_VIEW_BASE 10
+/* dualmon: sends Ctrl+Alt+Del, drawn like the view buttons */
+#define BUTTON_CAD (BUTTON_VIEW_BASE + 4)
 #define BTN_VIEW_FIRST 4
-#define BTN_MAX 7
+#define BTN_CAD 7
+#define BTN_MAX 8
 
 /* bmp size */
 #define BACKGROUND_W 576
@@ -67,7 +70,9 @@
 #define VIEW_SPACING 2
 #define VIEW_WIDTH 30
 #define VIEW_WIDTH_BOTH 44
-#define VIEW_TEXT_X (VIEW_X + (2 * VIEW_WIDTH) + VIEW_WIDTH_BOTH + (2 * VIEW_SPACING) + 6)
+#define CAD_X (VIEW_X + (2 * VIEW_WIDTH) + VIEW_WIDTH_BOTH + (2 * VIEW_SPACING) + 8)
+#define CAD_WIDTH 84
+#define VIEW_TEXT_X (CAD_X + CAD_WIDTH + 6)
 #define MIN_FLOATBAR_WIDTH ((TEXT_X * 2) + MIN_LABEL_WIDTH)
 
 #define DRAG_NONE 0
@@ -246,6 +251,17 @@ static BOOL update_locked_state(wfFloatBar* floatbar)
 	return TRUE;
 }
 
+static void floatbar_send_cad(wfFloatBar* floatbar)
+{
+	const UINT32 keys[] = { RDP_SCANCODE_LCONTROL, RDP_SCANCODE_LMENU, RDP_SCANCODE_DELETE };
+	rdpInput* input = floatbar->wfc->common.context.input;
+
+	for (size_t i = 0; i < ARRAYSIZE(keys); i++)
+		freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, keys[i]);
+	for (size_t i = ARRAYSIZE(keys); i > 0; i--)
+		freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, keys[i - 1]);
+}
+
 static int button_hit(Button* const button)
 {
 	wfFloatBar* const floatbar = button->floatbar;
@@ -275,6 +291,10 @@ static int button_hit(Button* const button)
 			wf_dualmon_set_view(floatbar->wfc, button->type - BUTTON_VIEW_BASE);
 			break;
 
+		case BUTTON_CAD:
+			floatbar_send_cad(floatbar);
+			break;
+
 		default:
 			return 0;
 	}
@@ -285,7 +305,8 @@ static int button_hit(Button* const button)
 /* dualmon: text button, filled white when it is the current view */
 static void button_paint_view(const Button* const button, const HDC hdc)
 {
-	static const WCHAR* labels[] = { L"", L"\u5de6", L"\u53f3", L"\u4e26\u6392" };
+	static const WCHAR* labels[] = { L"", L"\u5de6", L"\u53f3", L"\u4e26\u6392",
+		                             L"Ctrl+Alt+Del" };
 	const int view = button->type - BUTTON_VIEW_BASE;
 	const BOOL current = (button->floatbar->wfc->dualmon_view == view);
 	const COLORREF fill = current          ? RGB(255, 255, 255)
@@ -1030,6 +1051,8 @@ wfFloatBar* wf_floatbar_new(wfContext* wfc, HINSTANCE window, DWORD flags)
 			    floatbar_create_view_button(floatbar, view, x, w);
 			x += w + VIEW_SPACING;
 		}
+		floatbar->buttons[BTN_CAD] =
+		    floatbar_create_view_button(floatbar, BUTTON_CAD - BUTTON_VIEW_BASE, CAD_X, CAD_WIDTH);
 	}
 
 	if (!floatbar_window_create(floatbar))

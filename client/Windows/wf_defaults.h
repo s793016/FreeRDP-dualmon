@@ -25,4 +25,8 @@
 
 FREERDP_API void WINAPI AddDefaultSettings(_Inout_ rdpSettings* settings);
 
+/* The password for the server in the Windows credential store. Delete only removes what Save wrote. */
+BOOL SaveServerCredentials(rdpSettings* settings);
+BOOL DeleteServerCredentials(rdpSettings* settings);
+
 #endif /* FREERDP_CLIENT_WIN_DEFAULTS_H */

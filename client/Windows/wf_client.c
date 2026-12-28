@@ -60,6 +60,7 @@
 #include <freerdp/utils/signal.h>
 
 #include "wf_gdi.h"
+#include "wf_defaults.h"
 #include "wf_rail.h"
 #include "wf_channels.h"
 #include "wf_graphics.h"
@@ -654,6 +655,15 @@ static BOOL wf_post_connect(freerdp* instance)
 	context->update->SetKeyboardIndicators = wf_keyboard_set_indicators;
 	wf_register_pointer(context->graphics);
 
+	if (wfc->credentials_save)
+	{
+		wfc->credentials_save = FALSE;
+		if (SaveServerCredentials(settings))
+			WLog_INFO(TAG, "password saved in the Windows credential store");
+		else
+			WLog_ERR(TAG, "could not save the password: %lu", GetLastError());
+	}
+
 	wfc->floatbar = wf_floatbar_new(wfc, wfc->hInstance,
 	                                freerdp_settings_get_uint32(settings, FreeRDP_Floatbar));
 	if (wfc->dualmon)
@@ -715,6 +725,9 @@ static BOOL wf_authenticate_ex(freerdp* instance, char** username, char** passwo
 	fSave = FALSE;
 	dwFlags = CREDUI_FLAGS_DO_NOT_PERSIST | CREDUI_FLAGS_EXCLUDE_CERTIFICATES |
 	          CREDUI_FLAGS_USERNAME_TARGET_CREDENTIALS;
+	const BOOL canSave = (reason == AUTH_NLA) || (reason == AUTH_TLS) || (reason == AUTH_RDP);
+	if (canSave)
+		dwFlags |= CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX;
 	switch (reason)
 	{
 		case AUTH_NLA:
@@ -773,6 +786,7 @@ static BOOL wf_authenticate_ex(freerdp* instance, char** username, char** passwo
 			WLog_ERR(TAG, "CredUIPromptForCredentials unexpected status: 0x%08lX", status);
 			return FALSE;
 		}
+		wfc->credentials_save = canSave && fSave;
 
 		if ((dwFlags & CREDUI_FLAGS_KEEP_USERNAME) == 0)
 		{
@@ -1232,7 +1246,31 @@ static DWORD WINAPI wf_client_thread(LPVOID lpParam)
 	WINPR_ASSERT(instance);
 
 	if (!freerdp_connect(instance))
+	{
+		wfContext* ctx = (wfContext*)instance->context;
+		switch (freerdp_get_last_error(instance->context))
+		{
+			case FREERDP_ERROR_CONNECT_LOGON_FAILURE:
+			case FREERDP_ERROR_CONNECT_WRONG_PASSWORD:
+			case FREERDP_ERROR_CONNECT_PASSWORD_EXPIRED:
+			case FREERDP_ERROR_CONNECT_PASSWORD_CERTAINLY_EXPIRED:
+			case FREERDP_ERROR_CONNECT_PASSWORD_MUST_CHANGE:
+				/* forget it, or every later start would fail the same way without asking */
+				if (ctx->credentials_stored && DeleteServerCredentials(ctx->common.context.settings))
+				{
+					WLog_WARN(TAG, "the saved password was refused and has been removed");
+					MessageBoxW(nullptr,
+					            L"\u5132\u5b58\u7684\u5bc6\u78bc\u7121\u6cd5\u767b\u5165\uff0c"
+					            L"\u5df2\u522a\u9664\u3002\u8acb\u91cd\u65b0\u9023\u7dda\u4e26"
+					            L"\u8f38\u5165\u65b0\u5bc6\u78bc\u3002",
+					            L"wfreerdp", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+				}
+				break;
+			default:
+				break;
+		}
 		goto end;
+	}
 
 	rdpContext* context = instance->context;
 	WINPR_ASSERT(context);

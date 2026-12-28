@@ -41,6 +41,8 @@
 
 #include <shellapi.h>
 
+#define TAG CLIENT_TAG("windows")
+
 INT WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
 	int status;
@@ -134,7 +136,12 @@ INT WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		goto out;
 	}
 
+	const BOOL hadPassword = freerdp_settings_get_string(settings, FreeRDP_Password) != nullptr;
 	AddDefaultSettings(settings);
+	wfc->credentials_stored =
+	    !hadPassword && (freerdp_settings_get_string(settings, FreeRDP_Password) != nullptr);
+	if (wfc->credentials_stored)
+		WLog_INFO(TAG, "using the saved password for this server");
 
 	if (dm_w && !wf_dualmon_enable(wfc, dm_w, dm_h))
 		goto out;

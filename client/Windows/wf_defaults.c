@@ -35,6 +35,76 @@ static PCWSTR ValidateString(const BYTE* pb, ULONG cb)
 	return (PCWSTR)pb;
 }
 
+/* marks the credentials written by SaveServerCredentials */
+static WCHAR CredentialComment[] = L"Saved by wfreerdp";
+
+static PWSTR ServerTargetName(rdpSettings* settings)
+{
+	char target[512] = WINPR_C_ARRAY_INIT;
+	PCSTR host = freerdp_settings_get_string(settings, FreeRDP_ServerHostname);
+
+	if (!host || (_snprintf(target, sizeof(target) - 1, "TERMSRV/%s", host) < 0))
+		return nullptr;
+	return ConvertUtf8ToWCharAlloc(target, nullptr);
+}
+
+BOOL SaveServerCredentials(rdpSettings* settings)
+{
+	BOOL rc = FALSE;
+	char full[CREDUI_MAX_USERNAME_LENGTH + 1] = WINPR_C_ARRAY_INIT;
+	PCSTR user = freerdp_settings_get_string(settings, FreeRDP_Username);
+	PCSTR domain = freerdp_settings_get_string(settings, FreeRDP_Domain);
+	PCSTR password = freerdp_settings_get_string(settings, FreeRDP_Password);
+
+	if (!user || !password || !*user || !*password)
+		return FALSE;
+	const int len = (domain && *domain)
+	                    ? _snprintf(full, sizeof(full) - 1, "%s\\%s", domain, user)
+	                    : _snprintf(full, sizeof(full) - 1, "%s", user);
+	if (len < 0)
+		return FALSE;
+
+	size_t cch = 0;
+	PWSTR target = ServerTargetName(settings);
+	PWSTR userW = ConvertUtf8ToWCharAlloc(full, nullptr);
+	PWSTR passwordW = ConvertUtf8ToWCharAlloc(password, &cch);
+	if (target && userW && passwordW)
+	{
+		CREDENTIALW cred = WINPR_C_ARRAY_INIT;
+		cred.Type = CRED_TYPE_GENERIC;
+		cred.TargetName = target;
+		cred.UserName = userW;
+		cred.Comment = CredentialComment;
+		cred.CredentialBlob = (LPBYTE)passwordW;
+		cred.CredentialBlobSize = (DWORD)(cch * sizeof(WCHAR));
+		cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
+		rc = CredWriteW(&cred, 0);
+	}
+	if (passwordW)
+		SecureZeroMemory(passwordW, cch * sizeof(WCHAR));
+	free(passwordW);
+	free(userW);
+	free(target);
+	return rc;
+}
+
+BOOL DeleteServerCredentials(rdpSettings* settings)
+{
+	BOOL rc = FALSE;
+	PCREDENTIALW cred = nullptr;
+	PWSTR target = ServerTargetName(settings);
+
+	/* leave credentials alone that something else stored */
+	if (target && CredReadW(target, CRED_TYPE_GENERIC, 0, &cred))
+	{
+		if (cred->Comment && (wcscmp(cred->Comment, CredentialComment) == 0))
+			rc = CredDeleteW(target, CRED_TYPE_GENERIC, 0);
+		CredFree(cred);
+	}
+	free(target);
+	return rc;
+}
+
 static void AddDefaultSettings_I(rdpSettings* settings, size_t idHostname, size_t idUsername,
                                  size_t idDomain, size_t idPassword)
 {
@@ -83,6 +153,19 @@ static void AddDefaultSettings_I(rdpSettings* settings, size_t idHostname, size_
 	if (!CredReadW(TargetNameW, CRED_TYPE_GENERIC, 0, &Credential))
 		goto fail;
 
+	/* a password stored for one account must not be sent for another */
+	if (bExistUserName && Credential->UserName)
+	{
+		PCSTR user = freerdp_settings_get_string(settings, idUsername);
+		const WCHAR* stored = wcsrchr(Credential->UserName, L'\\');
+		stored = stored ? stored + 1 : Credential->UserName;
+		PWSTR userW = ConvertUtf8ToWCharAlloc(user, nullptr);
+		const BOOL same = userW && (_wcsicmp(userW, stored) == 0);
+		free(userW);
+		if (!same)
+			goto fail;
+	}
+
 	if (!bExistPassword)
 	{
 		const WCHAR* PasswordW =
@@ -93,7 +176,9 @@ static void AddDefaultSettings_I(rdpSettings* settings, size_t idHostname, size_
 		if (!PasswordNullTerminatedW)
 			goto fail;
 
-		memcpy(PasswordNullTerminatedW, PasswordW, Credential->CredentialBlobSize * sizeof(WCHAR));
+		/* CredentialBlobSize is in bytes */
+		if (PasswordW)
+			memcpy(PasswordNullTerminatedW, PasswordW, Credential->CredentialBlobSize);
 
 		if (PasswordNullTerminatedW)
 		{

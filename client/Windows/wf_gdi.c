@@ -221,6 +221,20 @@ BOOL wf_scale_rect(wfContext* wfc, RECT* source)
 	if (!settings)
 		return FALSE;
 
+	if (wfc->dualmon)
+	{
+		RECT s, d;
+		if (!wf_dualmon_transform(wfc, &s, &d))
+			return FALSE;
+		const int sw = s.right - s.left, sh = s.bottom - s.top;
+		const int tw = d.right - d.left, th = d.bottom - d.top;
+		source->left = d.left + MulDiv(source->left - s.left, tw, sw) - 3;
+		source->right = d.left + MulDiv(source->right - s.left, tw, sw) + 3;
+		source->top = d.top + MulDiv(source->top, th, sh) - 3;
+		source->bottom = d.top + MulDiv(source->bottom, th, sh) + 3;
+		return TRUE;
+	}
+
 	dw = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
 	dh = freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight);
 
@@ -278,7 +292,12 @@ void wf_update_offset(wfContext* wfc)
 	rdpSettings* settings;
 	settings = wfc->common.context.settings;
 
-	if (wfc->fullscreen)
+	if (wfc->dualmon)
+	{
+		wfc->offset_x = 0;
+		wfc->offset_y = 0;
+	}
+	else if (wfc->fullscreen)
 	{
 		if (freerdp_settings_get_bool(wfc->common.context.settings, FreeRDP_UseMultimon))
 		{
@@ -325,7 +344,17 @@ void wf_resize_window(wfContext* wfc)
 	rdpSettings* settings;
 	settings = wfc->common.context.settings;
 
-	if (wfc->fullscreen)
+	if (wfc->fullscreen && wfc->dualmon)
+	{
+		/* only the local monitor the window is on */
+		MONITORINFO mi = { .cbSize = sizeof(mi) };
+		GetMonitorInfo(MonitorFromWindow(wfc->hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
+		SetWindowLongPtr(wfc->hwnd, GWL_STYLE, WS_POPUP);
+		SetWindowPos(wfc->hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+		             mi.rcMonitor.right - mi.rcMonitor.left,
+		             mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED);
+	}
+	else if (wfc->fullscreen)
 	{
 		if (freerdp_settings_get_bool(wfc->common.context.settings, FreeRDP_UseMultimon))
 		{

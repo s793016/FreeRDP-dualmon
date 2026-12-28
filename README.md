@@ -1,3 +1,6 @@
+> **This is a personal fork.** The `dualmon` branch adds an experimental two-monitor mode to the Windows client.
+> See [dualmon/README.md](dualmon/README.md). For FreeRDP itself, use the [official repository](https://github.com/FreeRDP/FreeRDP).
+
 # FreeRDP: A Remote Desktop Protocol Implementation
 
 FreeRDP is a free implementation of the Remote Desktop Protocol (RDP), released under the Apache license.

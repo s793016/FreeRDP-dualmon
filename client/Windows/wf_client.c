@@ -182,6 +182,131 @@ static BOOL wf_begin_paint(rdpContext* context)
 	return TRUE;
 }
 
+BOOL wf_dualmon_enable(wfContext* wfc, int width, int height)
+{
+	WINPR_ASSERT(wfc);
+	rdpSettings* settings = wfc->common.context.settings;
+	WINPR_ASSERT(settings);
+
+	/* same layout as the console: secondary on the left, primary on the right */
+	rdpMonitor mon[2] = WINPR_C_ARRAY_INIT;
+	for (int i = 0; i < 2; i++)
+	{
+		mon[i].x = (i == 0) ? -width : 0;
+		mon[i].y = 0;
+		mon[i].width = width;
+		mon[i].height = height;
+		mon[i].is_primary = (i == 1);
+		mon[i].orig_screen = (UINT32)i;
+		mon[i].attributes.orientation = ORIENTATION_LANDSCAPE;
+		mon[i].attributes.desktopScaleFactor = 100;
+		mon[i].attributes.deviceScaleFactor = 100;
+	}
+
+	if (!freerdp_settings_set_monitor_def_array_sorted(settings, mon, 2) ||
+	    !freerdp_settings_set_bool(settings, FreeRDP_UseMultimon, TRUE) ||
+	    !freerdp_settings_set_bool(settings, FreeRDP_SpanMonitors, FALSE) ||
+	    !freerdp_settings_set_bool(settings, FreeRDP_SmartSizing, FALSE) ||
+	    !freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, FALSE) ||
+	    !freerdp_settings_set_bool(settings, FreeRDP_SupportMonitorLayoutPdu, TRUE) ||
+	    !freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, (UINT32)(2 * width)) ||
+	    !freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, (UINT32)height))
+		return FALSE;
+
+	wfc->dualmon = TRUE;
+	wfc->dualmon_w = width;
+	wfc->dualmon_h = height;
+	wfc->dualmon_view = DUALMON_VIEW_RIGHT;
+
+	/* initial window: one remote monitor, shrunk to fit the local work area */
+	RECT wa = WINPR_C_ARRAY_INIT;
+	SystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0);
+	const int aw = (wa.right - wa.left) * 9 / 10;
+	const int ah = (wa.bottom - wa.top) * 9 / 10;
+	wfc->client_width = width;
+	wfc->client_height = height;
+	if (wfc->client_width > aw)
+	{
+		wfc->client_width = aw;
+		wfc->client_height = MulDiv(aw, height, width);
+	}
+	if (wfc->client_height > ah)
+	{
+		wfc->client_height = ah;
+		wfc->client_width = MulDiv(ah, width, height);
+	}
+	WLog_INFO(TAG, "dualmon: reporting 2 monitors of %dx%d, secondary left, primary right", width,
+	          height);
+	return TRUE;
+}
+
+/* src: part of the remote desktop being shown, dst: where it goes in the client area */
+BOOL wf_dualmon_transform(wfContext* wfc, RECT* src, RECT* dst)
+{
+	RECT rc = WINPR_C_ARRAY_INIT;
+	if (!wfc->hwnd || !GetClientRect(wfc->hwnd, &rc) || (rc.right <= 0) || (rc.bottom <= 0))
+		return FALSE;
+
+	const int sw = (wfc->dualmon_view == DUALMON_VIEW_BOTH) ? 2 * wfc->dualmon_w : wfc->dualmon_w;
+	const int sh = wfc->dualmon_h;
+	src->left = (wfc->dualmon_view == DUALMON_VIEW_RIGHT) ? wfc->dualmon_w : 0;
+	src->top = 0;
+	src->right = src->left + sw;
+	src->bottom = sh;
+
+	int w = rc.right;
+	int h = MulDiv(w, sh, sw);
+	if (h > rc.bottom)
+	{
+		h = rc.bottom;
+		w = MulDiv(h, sw, sh);
+	}
+	if ((w <= 0) || (h <= 0))
+		return FALSE;
+	dst->left = (rc.right - w) / 2;
+	dst->top = (rc.bottom - h) / 2;
+	dst->right = dst->left + w;
+	dst->bottom = dst->top + h;
+	return TRUE;
+}
+
+void wf_dualmon_set_view(wfContext* wfc, int view)
+{
+	static const WCHAR* names[] = { L"", L"\u5de6\u87a2\u5e55", L"\u53f3\u87a2\u5e55",
+		                            L"\u5169\u53f0\u4e26\u6392" };
+	WCHAR title[512] = WINPR_C_ARRAY_INIT;
+
+	if (!wfc->dualmon || (view < DUALMON_VIEW_LEFT) || (view > DUALMON_VIEW_BOTH))
+		return;
+
+	wfc->dualmon_view = view;
+	_snwprintf_s(title, ARRAYSIZE(title), _TRUNCATE, L"%s [%s]  Ctrl+Alt+1/2/3",
+	             wfc->window_title ? wfc->window_title : L"", names[view]);
+	SetWindowTextW(wfc->hwnd, title);
+
+	HMENU menu = GetSystemMenu(wfc->hwnd, FALSE);
+	if (menu)
+		CheckMenuRadioItem(menu, SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_LEFT,
+		                   SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_BOTH,
+		                   SYSCOMMAND_ID_DUALMON_BASE + view, MF_BYCOMMAND);
+	InvalidateRect(wfc->hwnd, nullptr, FALSE);
+	WLog_INFO(TAG, "dualmon: view %d", view);
+}
+
+static BOOL wf_dualmon_remote_monitors(rdpContext* context, UINT32 count,
+                                       const MONITOR_DEF* monitors)
+{
+	WINPR_UNUSED(context);
+	WLog_INFO(TAG, "dualmon: server reports %" PRIu32 " monitor(s)", count);
+	for (UINT32 i = 0; i < count; i++)
+		WLog_INFO(TAG,
+		          "dualmon:   [%" PRIu32 "] left=%" PRId32 " top=%" PRId32 " right=%" PRId32
+		          " bottom=%" PRId32 " primary=%d",
+		          i, monitors[i].left, monitors[i].top, monitors[i].right, monitors[i].bottom,
+		          (monitors[i].flags & MONITOR_PRIMARY) != 0);
+	return TRUE;
+}
+
 static BOOL wf_desktop_resize(rdpContext* context)
 {
 	BOOL same;
@@ -212,7 +337,14 @@ static BOOL wf_desktop_resize(rdpContext* context)
 	if (same)
 		wfc->drawing = wfc->primary;
 
-	if (wfc->fullscreen != TRUE)
+	if (wfc->dualmon)
+	{
+		WLog_INFO(TAG, "dualmon: server desktop is now %" PRIu32 "x%" PRIu32,
+		          freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth),
+		          freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight));
+		InvalidateRect(wfc->hwnd, nullptr, FALSE);
+	}
+	else if (wfc->fullscreen != TRUE)
 	{
 		if (wfc->hwnd && !freerdp_settings_get_bool(settings, FreeRDP_SmartSizing))
 			SetWindowPos(wfc->hwnd, HWND_TOP, -1, -1,
@@ -258,7 +390,10 @@ static BOOL wf_pre_connect(freerdp* instance)
 			return FALSE;
 	}
 
-	if (wfc->fullscreen)
+	if (wfc->dualmon)
+		context->update->RemoteMonitors = wf_dualmon_remote_monitors;
+
+	if (wfc->fullscreen && !wfc->dualmon)
 	{
 		if (freerdp_settings_get_bool(settings, FreeRDP_UseMultimon))
 		{
@@ -352,6 +487,18 @@ static void wf_add_system_menu(wfContext* wfc)
 	}
 
 	hMenu = GetSystemMenu(wfc->hwnd, FALSE);
+
+	if (wfc->dualmon)
+	{
+		const UINT mask = MIIM_CHECKMARKS | MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_DATA;
+		wf_append_item_to_system_menu(hMenu, mask, SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_LEFT,
+		                              L"\u5de6\u87a2\u5e55\tCtrl+Alt+1", wfc);
+		wf_append_item_to_system_menu(hMenu, mask, SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_RIGHT,
+		                              L"\u53f3\u87a2\u5e55\tCtrl+Alt+2", wfc);
+		wf_append_item_to_system_menu(hMenu, mask, SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_BOTH,
+		                              L"\u5169\u53f0\u4e26\u6392\tCtrl+Alt+3", wfc);
+		return;
+	}
 
 	wf_append_item_to_system_menu(hMenu,
 	                              MIIM_CHECKMARKS | MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_DATA,
@@ -477,6 +624,7 @@ static BOOL wf_post_connect(freerdp* instance)
 
 	wf_resize_window(wfc);
 	wf_add_system_menu(wfc);
+	wf_dualmon_set_view(wfc, wfc->dualmon_view);
 	BitBlt(wfc->primary->hdc, 0, 0, freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth),
 	       freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight), nullptr, 0, 0, BLACKNESS);
 	wfc->drawing = wfc->primary;
@@ -1260,6 +1408,15 @@ void wf_size_scrollbars(wfContext* wfc, UINT32 client_width, UINT32 client_heigh
 
 	if (wfc->disablewindowtracking)
 		return;
+
+	if (wfc->dualmon)
+	{
+		wfc->xCurrentScroll = 0;
+		wfc->yCurrentScroll = 0;
+		wf_update_canvas_diff(wfc);
+		InvalidateRect(wfc->hwnd, nullptr, FALSE);
+		return;
+	}
 
 	// prevent infinite message loop
 	wfc->disablewindowtracking = TRUE;

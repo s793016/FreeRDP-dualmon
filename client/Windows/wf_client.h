@@ -56,6 +56,13 @@ extern "C"
 // System menu constants
 #define SYSCOMMAND_ID_SMARTSIZING 1000
 #define SYSCOMMAND_ID_REQUEST_CONTROL 1001
+/* dualmon: ids 1011..1013, view = id - 1010 */
+#define SYSCOMMAND_ID_DUALMON_BASE 1010
+#define WM_FREERDP_DUALMON_VIEW (WM_USER + 101)
+
+#define DUALMON_VIEW_LEFT 1
+#define DUALMON_VIEW_RIGHT 2
+#define DUALMON_VIEW_BOTH 3
 
 	typedef struct
 	{
@@ -139,6 +146,12 @@ extern "C"
 		BOOL isConsole;
 
 		DispClientContext* disp;
+		/* dualmon: report two fixed monitors to the server, show one (or both) locally */
+		BOOL dualmon;
+		int dualmon_w; /* size of each remote monitor */
+		int dualmon_h;
+		int dualmon_view; /* DUALMON_VIEW_* */
+
 		UINT64 lastSentDate;
 		BOOL wasMaximized;
 	};
@@ -148,6 +161,10 @@ extern "C"
 	 */
 
 	FREERDP_API int RdpClientEntry(RDP_CLIENT_ENTRY_POINTS* pEntryPoints);
+	FREERDP_API BOOL wf_dualmon_enable(wfContext* wfc, int width, int height);
+	BOOL wf_dualmon_transform(wfContext* wfc, RECT* src, RECT* dst);
+	void wf_dualmon_set_view(wfContext* wfc, int view);
+
 	FREERDP_API int freerdp_client_set_window_size(wfContext* wfc, int width, int height);
 	FREERDP_API void wf_size_scrollbars(wfContext* wfc, UINT32 client_width, UINT32 client_height);
 

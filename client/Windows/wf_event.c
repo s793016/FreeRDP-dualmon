@@ -160,6 +160,33 @@ LRESULT CALLBACK wf_ll_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam)
 				DEBUG_KBD("keydown %d scanCode 0x%08lX flags 0x%08lX vkCode 0x%08lX",
 				          (wParam == WM_KEYDOWN), p->scanCode, p->flags, p->vkCode);
 
+				/* dualmon: Ctrl+Alt+1/2/3 selects the view; the digit never reaches the server */
+				if (wfc->dualmon && (p->vkCode >= '1') && (p->vkCode <= '3'))
+				{
+					static BOOL swallowed[4] = WINPR_C_ARRAY_INIT;
+					const int view = (int)(p->vkCode - '0');
+					if (p->flags & LLKHF_UP)
+					{
+						if (swallowed[view])
+						{
+							swallowed[view] = FALSE;
+							return 1;
+						}
+					}
+					else if (swallowed[view])
+						return 1; /* auto repeat */
+					else if (alt_ctrl_down())
+					{
+						const UINT32 keys[] = { RDP_SCANCODE_LCONTROL, RDP_SCANCODE_RCONTROL,
+							                    RDP_SCANCODE_LMENU, RDP_SCANCODE_RMENU };
+						swallowed[view] = TRUE;
+						for (size_t i = 0; i < ARRAYSIZE(keys); i++)
+							freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, keys[i]);
+						PostMessage(wfc->hwnd, WM_FREERDP_DUALMON_VIEW, (WPARAM)view, 0);
+						return 1;
+					}
+				}
+
 				if (wfc->fullscreen_toggle && (p->vkCode == VK_RETURN || p->vkCode == VK_CANCEL))
 				{
 					if (alt_ctrl_down())
@@ -270,7 +297,9 @@ void wf_event_focus_in(wfContext* wfc)
 	ScreenToClient(wfc->hwnd, &pt);
 	GetClientRect(wfc->hwnd, &rc);
 
-	if (pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom)
+	if (pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom && wfc->dualmon)
+		wf_scale_mouse_event(wfc, PTR_FLAGS_MOVE, pt.x, pt.y);
+	else if (pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom)
 		input->MouseEvent(input, PTR_FLAGS_MOVE, (UINT16)pt.x, (UINT16)pt.y);
 }
 
@@ -438,7 +467,7 @@ LRESULT CALLBACK wf_event_proc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam
 				break;
 
 			case WM_GETMINMAXINFO:
-				if (freerdp_settings_get_bool(settings, FreeRDP_SmartSizing) ||
+				if (wfc->dualmon || freerdp_settings_get_bool(settings, FreeRDP_SmartSizing) ||
 				    (freerdp_settings_get_bool(settings, FreeRDP_DynamicResolutionUpdate)))
 				{
 					processed = FALSE;
@@ -511,6 +540,10 @@ LRESULT CALLBACK wf_event_proc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam
 					}
 				}
 
+				break;
+
+			case WM_FREERDP_DUALMON_VIEW:
+				wf_dualmon_set_view(wfc, (int)wParam);
 				break;
 
 			case WM_EXITSIZEMOVE:
@@ -756,7 +789,12 @@ LRESULT CALLBACK wf_event_proc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam
 
 			case WM_SYSCOMMAND:
 			{
-				if (wParam == SYSCOMMAND_ID_SMARTSIZING)
+				if (wfc->dualmon && (wParam > SYSCOMMAND_ID_DUALMON_BASE) &&
+				    (wParam <= SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_BOTH))
+				{
+					wf_dualmon_set_view(wfc, (int)(wParam - SYSCOMMAND_ID_DUALMON_BASE));
+				}
+				else if (wParam == SYSCOMMAND_ID_SMARTSIZING)
 				{
 					HMENU hMenu = GetSystemMenu(wfc->hwnd, FALSE);
 					const BOOL rc = freerdp_settings_get_bool(settings, FreeRDP_SmartSizing);
@@ -884,6 +922,31 @@ BOOL wf_scale_blt(wfContext* wfc, HDC hdc, int x, int y, int w, int h, HDC hdcSr
 	rdpSettings* settings = wfc->common.context.settings;
 	WINPR_ASSERT(settings);
 
+	if (wfc->dualmon)
+	{
+		RECT s, d, rc;
+		if (!wf_dualmon_transform(wfc, &s, &d))
+			return FALSE;
+		/* black bars around the picture */
+		GetClientRect(wfc->hwnd, &rc);
+		HBRUSH black = (HBRUSH)GetStockObject(BLACK_BRUSH);
+		const RECT bars[] = { { 0, 0, rc.right, d.top },
+			                  { 0, d.bottom, rc.right, rc.bottom },
+			                  { 0, d.top, d.left, d.bottom },
+			                  { d.right, d.top, rc.right, d.bottom } };
+		for (size_t i = 0; i < ARRAYSIZE(bars); i++)
+			FillRect(hdc, &bars[i], black);
+
+		const int sw = s.right - s.left, sh = s.bottom - s.top;
+		const int tw = d.right - d.left, th = d.bottom - d.top;
+		if ((sw == tw) && (sh == th))
+			return BitBlt(hdc, d.left, d.top, tw, th, wfc->primary->hdc, s.left, s.top, SRCCOPY);
+		SetStretchBltMode(hdc, HALFTONE);
+		SetBrushOrgEx(hdc, 0, 0, nullptr);
+		return StretchBlt(hdc, d.left, d.top, tw, th, wfc->primary->hdc, s.left, s.top, sw, sh,
+		                  SRCCOPY);
+	}
+
 	if (!wfc->client_width)
 		wfc->client_width = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
 
@@ -928,6 +991,18 @@ static BOOL wf_scale_mouse_pos(wfContext* wfc, INT32 x, INT32 y, UINT16* px, UIN
 
 	if (!settings)
 		return FALSE;
+
+	if (wfc->dualmon)
+	{
+		RECT s, d;
+		if (!wf_dualmon_transform(wfc, &s, &d))
+			return FALSE;
+		x = s.left + MulDiv(x - d.left, s.right - s.left, d.right - d.left);
+		y = s.top + MulDiv(y - d.top, s.bottom - s.top, d.bottom - d.top);
+		*px = (UINT16)MIN(s.right - 1, MAX(s.left, x));
+		*py = (UINT16)MIN(s.bottom - 1, MAX(s.top, y));
+		return TRUE;
+	}
 
 	if (!wfc->client_width)
 		wfc->client_width = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);

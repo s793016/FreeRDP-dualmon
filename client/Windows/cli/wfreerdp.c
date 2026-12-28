@@ -54,6 +54,8 @@ INT WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	RDP_CLIENT_ENTRY_POINTS clientEntryPoints = WINPR_C_ARRAY_INIT;
 	int ret = 1;
 	int argc = 0;
+	int dm_w = 0;
+	int dm_h = 0;
 	LPWSTR* args = nullptr;
 
 	WINPR_UNUSED(hInstance);
@@ -96,6 +98,27 @@ INT WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 			goto out;
 	}
 
+	/* /dualmon or /dualmon:<width>x<height>: not known to the common parser, take it out here */
+	for (int i = 1; i < argc; i++)
+	{
+		if (strncmp(argv[i], "/dualmon", 8) != 0)
+			continue;
+		dm_w = 1920;
+		dm_h = 1080;
+		if ((argv[i][8] == ':') && ((sscanf_s(&argv[i][9], "%dx%d", &dm_w, &dm_h) != 2) ||
+		                            (dm_w < 640) || (dm_w > 4096) || (dm_w % 4) || (dm_h < 480) ||
+		                            (dm_h > 4096)))
+		{
+			(void)fprintf(stderr, "invalid /dualmon size\n");
+			goto out;
+		}
+		free(argv[i]);
+		memmove(&argv[i], &argv[i + 1], (size_t)(argc - i - 1) * sizeof(char*));
+		argc--;
+		argv[argc] = nullptr;
+		break;
+	}
+
 	freerdp_client_warn_deprecated(argc, argv);
 
 	settings = context->settings;
@@ -112,6 +135,9 @@ INT WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	}
 
 	AddDefaultSettings(settings);
+
+	if (dm_w && !wf_dualmon_enable(wfc, dm_w, dm_h))
+		goto out;
 
 	if (!stream_dump_register_handlers(context, CONNECTION_STATE_MCS_CREATE_REQUEST, FALSE))
 		goto out;

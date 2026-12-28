@@ -32,6 +32,10 @@ In full screen a connection bar appears at the top, with buttons for the left, r
 side-by-side views and for Ctrl+Alt+Del. It is pinned at first; unpin it to make it slide away. `/floatbar:...`
 changes these defaults.
 
+![Connection bar: pin, left, right, side by side, Ctrl+Alt+Del, host name, minimize, restore, close](connection-bar.png)
+
+The labels are in Chinese: 左 is left, 右 is right, 並排 is side by side. The current view is white.
+
 The same choices are in the window's system menu. The picture is scaled to fit the window.
 
 The password prompt has a box to remember the password. It is stored in the Windows

@@ -58,6 +58,7 @@ extern "C"
 #define SYSCOMMAND_ID_REQUEST_CONTROL 1001
 /* dualmon: ids 1011..1013, view = id - 1010 */
 #define SYSCOMMAND_ID_DUALMON_BASE 1010
+#define SYSCOMMAND_ID_DUALMON_SCALE 1014
 #define WM_FREERDP_DUALMON_VIEW (WM_USER + 101)
 
 #define DUALMON_VIEW_LEFT 1
@@ -151,6 +152,7 @@ extern "C"
 		int dualmon_w; /* size of each remote monitor */
 		int dualmon_h;
 		int dualmon_view; /* DUALMON_VIEW_* */
+		BOOL dualmon_scale; /* windowed: scale to fit instead of cropping with scroll bars */
 
 		BOOL credentials_stored; /* the password came from the Windows credential store */
 		BOOL credentials_save;   /* store it once the connection is up */
@@ -167,6 +169,7 @@ extern "C"
 	FREERDP_API BOOL wf_dualmon_enable(wfContext* wfc, int width, int height);
 	BOOL wf_dualmon_transform(wfContext* wfc, RECT* src, RECT* dst);
 	void wf_dualmon_set_view(wfContext* wfc, int view);
+	void wf_dualmon_set_scale(wfContext* wfc, BOOL scale);
 
 	FREERDP_API int freerdp_client_set_window_size(wfContext* wfc, int width, int height);
 	FREERDP_API void wf_size_scrollbars(wfContext* wfc, UINT32 client_width, UINT32 client_height);

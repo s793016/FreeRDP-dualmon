@@ -25,7 +25,7 @@ wfreerdp.exe /v:HOST /u:USER /dualmon:2560x1440
 | Ctrl+Alt+1 | left monitor |
 | Ctrl+Alt+2 | right monitor |
 | Ctrl+Alt+3 | both side by side |
-| Ctrl+Alt+Enter | full screen on the current local monitor |
+| Ctrl+Alt+Enter | full screen on the current local monitor, or back to a window |
 | Ctrl+Alt+End | Ctrl+Alt+Del on the remote computer |
 
 In full screen a connection bar appears at the top, with buttons for the left, right and
@@ -36,7 +36,10 @@ changes these defaults.
 
 The labels are in Chinese: 左 is left, 右 is right, 並排 is side by side. The current view is white.
 
-The same choices are in the window's system menu. The picture is scaled to fit the window.
+Full screen scales the picture to fit. A window shows it at actual size, as mstsc does: make the
+window smaller to show only a part, and use the scroll bars to choose which. The last item in the
+window's system menu (縮放至視窗大小) scales the picture to the window instead. The views are in the
+same menu.
 
 The password prompt has a box to remember the password. It is stored in the Windows
 Credential Manager as `TERMSRV/HOST` after a successful connection, and removed if the server

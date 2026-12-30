@@ -260,6 +260,16 @@ BOOL wf_dualmon_transform(wfContext* wfc, RECT* src, RECT* dst)
 	src->right = src->left + sw;
 	src->bottom = sh;
 
+	if (!wfc->fullscreen && !wfc->dualmon_scale)
+	{
+		/* actual size; the window cuts out a part, as in mstsc */
+		dst->left = (rc.right > sw) ? (rc.right - sw) / 2 : -wfc->xCurrentScroll;
+		dst->top = (rc.bottom > sh) ? (rc.bottom - sh) / 2 : -wfc->yCurrentScroll;
+		dst->right = dst->left + sw;
+		dst->bottom = dst->top + sh;
+		return TRUE;
+	}
+
 	int w = rc.right;
 	int h = MulDiv(w, sh, sw);
 	if (h > rc.bottom)
@@ -295,9 +305,79 @@ void wf_dualmon_set_view(wfContext* wfc, int view)
 		CheckMenuRadioItem(menu, SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_LEFT,
 		                   SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_BOTH,
 		                   SYSCOMMAND_ID_DUALMON_BASE + view, MF_BYCOMMAND);
+	wf_size_scrollbars(wfc, 0, 0);
 	InvalidateRect(wfc->hwnd, nullptr, FALSE);
 	wf_floatbar_refresh(wfc->floatbar);
 	WLog_INFO(TAG, "dualmon: view %d", view);
+}
+
+void wf_dualmon_set_scale(wfContext* wfc, BOOL scale)
+{
+	wfc->dualmon_scale = scale;
+	CheckMenuItem(GetSystemMenu(wfc->hwnd, FALSE), SYSCOMMAND_ID_DUALMON_SCALE,
+	              scale ? MF_CHECKED : MF_UNCHECKED);
+	wf_size_scrollbars(wfc, 0, 0);
+}
+
+/* scroll bars for the windowed actual size mode, none otherwise */
+static void wf_dualmon_scrollbars(wfContext* wfc)
+{
+	RECT rc = WINPR_C_ARRAY_INIT;
+	const BOOL crop = !wfc->fullscreen && !wfc->dualmon_scale;
+	const int sw = (wfc->dualmon_view == DUALMON_VIEW_BOTH) ? 2 * wfc->dualmon_w : wfc->dualmon_w;
+	const int sh = wfc->dualmon_h;
+
+	if (!wfc->hwnd || IsIconic(wfc->hwnd) || !GetClientRect(wfc->hwnd, &rc))
+		return;
+
+	/* the client area as it would be without scroll bars */
+	const LONG_PTR style = GetWindowLongPtr(wfc->hwnd, GWL_STYLE);
+	const int barw = GetSystemMetrics(SM_CXVSCROLL);
+	const int barh = GetSystemMetrics(SM_CYHSCROLL);
+	int w = rc.right + ((style & WS_VSCROLL) ? barw : 0);
+	int h = rc.bottom + ((style & WS_HSCROLL) ? barh : 0);
+	BOOL horiz = crop && (w < sw);
+	const BOOL vert = crop && (h - (horiz ? barh : 0) < sh);
+	if (vert)
+	{
+		w -= barw;
+		horiz = (w < sw);
+	}
+	if (horiz)
+		h -= barh;
+
+	/* showing a bar sends WM_SIZE */
+	wfc->disablewindowtracking = TRUE;
+	if (horiz != ((style & WS_HSCROLL) != 0))
+		ShowScrollBar(wfc->hwnd, SB_HORZ, horiz);
+	if (vert != ((style & WS_VSCROLL) != 0))
+		ShowScrollBar(wfc->hwnd, SB_VERT, vert);
+	wfc->xScrollVisible = horiz;
+	wfc->yScrollVisible = vert;
+
+	if (crop) /* keep the position while in full screen or scaled */
+	{
+		wfc->xMaxScroll = horiz ? sw - w : 0;
+		wfc->yMaxScroll = vert ? sh - h : 0;
+		wfc->xCurrentScroll = MIN(wfc->xCurrentScroll, wfc->xMaxScroll);
+		wfc->yCurrentScroll = MIN(wfc->yCurrentScroll, wfc->yMaxScroll);
+		SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_RANGE | SIF_PAGE | SIF_POS };
+		if (horiz)
+		{
+			si.nMax = sw - 1;
+			si.nPage = (UINT)w;
+			si.nPos = wfc->xCurrentScroll;
+			SetScrollInfo(wfc->hwnd, SB_HORZ, &si, TRUE);
+		}
+		if (vert)
+		{
+			si.nMax = sh - 1;
+			si.nPage = (UINT)h;
+			si.nPos = wfc->yCurrentScroll;
+			SetScrollInfo(wfc->hwnd, SB_VERT, &si, TRUE);
+		}
+	}
+	wfc->disablewindowtracking = FALSE;
 }
 
 static BOOL wf_dualmon_remote_monitors(rdpContext* context, UINT32 count,
@@ -504,6 +584,9 @@ static void wf_add_system_menu(wfContext* wfc)
 		                              L"\u53f3\u87a2\u5e55\tCtrl+Alt+2", wfc);
 		wf_append_item_to_system_menu(hMenu, mask, SYSCOMMAND_ID_DUALMON_BASE + DUALMON_VIEW_BOTH,
 		                              L"\u5169\u53f0\u4e26\u6392\tCtrl+Alt+3", wfc);
+		/* 縮放至視窗大小 */
+		wf_append_item_to_system_menu(hMenu, mask, SYSCOMMAND_ID_DUALMON_SCALE,
+		                              L"\u7e2e\u653e\u81f3\u8996\u7a97\u5927\u5c0f", wfc);
 		return;
 	}
 
@@ -1457,8 +1540,7 @@ void wf_size_scrollbars(wfContext* wfc, UINT32 client_width, UINT32 client_heigh
 
 	if (wfc->dualmon)
 	{
-		wfc->xCurrentScroll = 0;
-		wfc->yCurrentScroll = 0;
+		wf_dualmon_scrollbars(wfc);
 		wf_update_canvas_diff(wfc);
 		InvalidateRect(wfc->hwnd, nullptr, FALSE);
 		return;

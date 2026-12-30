@@ -826,6 +826,10 @@ LRESULT CALLBACK wf_event_proc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam
 				{
 					wf_dualmon_set_view(wfc, (int)(wParam - SYSCOMMAND_ID_DUALMON_BASE));
 				}
+				else if (wfc->dualmon && (wParam == SYSCOMMAND_ID_DUALMON_SCALE))
+				{
+					wf_dualmon_set_scale(wfc, !wfc->dualmon_scale);
+				}
 				else if (wParam == SYSCOMMAND_ID_SMARTSIZING)
 				{
 					HMENU hMenu = GetSystemMenu(wfc->hwnd, FALSE);

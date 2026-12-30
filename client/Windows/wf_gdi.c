@@ -481,6 +481,8 @@ void wf_toggle_fullscreen(wfContext* wfc)
 		// Re-enable window tracking AFTER resizing it back, otherwise it can lean to repositioning
 		// errors.
 		wfc->disablewindowtracking = FALSE;
+		if (wfc->dualmon)
+			wf_size_scrollbars(wfc, 0, 0);
 	}
 }
 
